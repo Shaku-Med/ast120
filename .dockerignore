@@ -1,0 +1,12 @@
+.git
+.github
+.claude
+.env
+.env.*
+**/node_modules
+web/dist
+web/public/sim.wasm
+web/public/wasm_exec.js
+**/*.exe
+**/*.tsbuildinfo
+docs
