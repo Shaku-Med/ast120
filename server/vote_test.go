@@ -16,8 +16,8 @@ func TestVoteArgIsValidated(t *testing.T) {
 			t.Errorf("vote %d: err %v, want ok=%v", c.arg, err, c.ok)
 		}
 	}
-	if _, err := parseCommand([]byte{msgCommand, cmdVote + 1, 0}); err == nil {
-		t.Error("command past cmdVote was accepted")
+	if _, err := parseCommand([]byte{msgCommand, cmdVoice + 1, 0}); err == nil {
+		t.Error("command past cmdVoice was accepted")
 	}
 }
 

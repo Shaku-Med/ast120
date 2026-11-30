@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Button, Description, FieldError, Form, Input, Label, Modal, TextField } from '@heroui/react'
+import { useRef, useState, type FormEvent } from 'react'
 import type { JoinOptions } from '../net/NetClient'
 import { NAME_RE, ROOM_RE } from '../net/protocol'
 import type { Preset } from '../sim/client'
+import { Picker } from './ui'
 
 const STORE = 'orbital.lobby'
 
@@ -32,12 +34,6 @@ export function Lobby({ presets, preset, onJoin, onClose, first }: {
   const nameOk = NAME_RE.test(name)
   const roomOk = ROOM_RE.test(room)
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
-
   const submit = (e: FormEvent) => {
     e.preventDefault()
     setTouched(true)
@@ -51,46 +47,53 @@ export function Lobby({ presets, preset, onJoin, onClose, first }: {
   }
 
   return (
-    <div className="overlay lobby-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <form className="sheet lobby" onSubmit={submit} onKeyDown={(e) => {
-        // Typing a callsign must not fly the rocket.
-        e.stopPropagation()
-        if (e.key === 'Escape') onClose()
-      }} noValidate>
-        <header className="lobby-head">
-          <span className="wordmark">Orbital</span>
-          <span className="dim">AST120 range</span>
-        </header>
-        <p>Pick a callsign and a room. Same room, same clock; everyone launches from their own pad.</p>
-        <div className="field">
-          <label htmlFor="lobby-name">Callsign</label>
-          <input
-            id="lobby-name" className="input" value={name} maxLength={20} autoFocus autoComplete="nickname"
-            onChange={(e) => setName(e.target.value)} aria-invalid={touched && !nameOk}
-          />
-          {touched && !nameOk && <span className="bad">2 to 20 letters, digits, spaces, dots, dashes or underscores.</span>}
-        </div>
-        <div className="field">
-          <label htmlFor="lobby-room">Room</label>
-          <input
-            id="lobby-room" className="input" value={room} maxLength={16} autoComplete="off" spellCheck={false}
-            onChange={(e) => setRoom(e.target.value.toLowerCase())} aria-invalid={touched && !roomOk}
-          />
-          {touched && !roomOk
-            ? <span className="bad">Up to 16 lowercase letters, digits or dashes.</span>
-            : <span className="hint">Give classmates the same room name.</span>}
-        </div>
-        <div className="field">
-          <label htmlFor="lobby-vessel">Vessel</label>
-          <select id="lobby-vessel" className="select" value={vessel} onChange={(e) => setVessel(Number(e.target.value))}>
-            {presets.map((p, i) => <option key={p.name} value={i}>{p.name}</option>)}
-          </select>
-        </div>
-        <div className="actions">
-          <button type="button" className="text" onClick={onClose}>{first ? 'Fly solo' : 'Cancel'}</button>
-          <button type="submit" className="go">Join room</button>
-        </div>
-      </form>
-    </div>
+    <Modal>
+      <Modal.Backdrop isOpen onOpenChange={(open) => !open && onClose()}>
+        <Modal.Container size="sm">
+          <Modal.Dialog aria-label="Join a room">
+            {/* Typing a callsign must not fly the rocket. */}
+            <div className="contents" onKeyDown={(e) => e.key !== 'Escape' && e.stopPropagation()}>
+              <Form className="contents" onSubmit={submit} validationBehavior="aria">
+                <Modal.Header>
+                  <div className="flex items-baseline justify-between">
+                    <span className="brand">Orbital</span>
+                    <span className="text-xs text-muted">AST120 range</span>
+                  </div>
+                  <Modal.Heading className="mt-3">Join a room</Modal.Heading>
+                  <p className="text-sm text-muted">Same room, same clock. Everyone launches from their own pad.</p>
+                </Modal.Header>
+                <Modal.Body className="flex flex-col gap-4">
+                  <TextField value={name} onChange={setName} maxLength={20} autoFocus autoComplete="nickname" isInvalid={touched && !nameOk}>
+                    <Label>Callsign</Label>
+                    <Input />
+                    <FieldError>2 to 20 letters, digits, spaces, dots, dashes or underscores.</FieldError>
+                  </TextField>
+                  <TextField
+                    value={room} onChange={(v) => setRoom(v.toLowerCase())} maxLength={16} autoComplete="off" spellCheck="false"
+                    isInvalid={touched && !roomOk}
+                  >
+                    <Label>Room</Label>
+                    <Input />
+                    {touched && !roomOk
+                      ? <FieldError>Up to 16 lowercase letters, digits or dashes.</FieldError>
+                      : <Description>Give classmates the same room name.</Description>}
+                  </TextField>
+                  <Picker
+                    label="Vessel"
+                    value={String(vessel)}
+                    options={presets.map((p, i) => ({ id: String(i), label: p.name }))}
+                    onChange={(id) => setVessel(Number(id))}
+                  />
+                </Modal.Body>
+                <Modal.Footer>
+                  <Button variant="ghost" onPress={onClose}>{first ? 'Fly solo' : 'Cancel'}</Button>
+                  <Button type="submit" variant="primary">Join room</Button>
+                </Modal.Footer>
+              </Form>
+            </div>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
+    </Modal>
   )
 }

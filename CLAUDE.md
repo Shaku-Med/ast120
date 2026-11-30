@@ -2,9 +2,9 @@ The project spec lives in docs/SPEC.md. Read it before writing code.
 
 @docs/SPEC.md
 
-Phases 0 and 1 are done, phase 3 (multiplayer) works with simplified
-netcode, and shared cockpits (part of phase 4) work; see README. Phase 2
-(adjustable world parameters) is still to do.
+Phases 0, 1 and 2 are done, phase 3 (multiplayer) works with simplified
+netcode, and shared cockpits plus room voice chat (part of phase 4) work;
+see README. The UI uses HeroUI v3 components on Tailwind v4.
 
 - Physics lives only in `/sim` (Go). The browser runs it as WebAssembly via
   `sim/cmd/wasm`; never reimplement physics in TypeScript.

@@ -9,17 +9,19 @@ import (
 )
 
 const (
-	MaxPlayers    = 8
-	CrewSeats     = 4 // people per capsule
-	MaxRooms      = 32
-	TickRate      = 50 // Hz, physics
-	SnapshotRate  = 20 // Hz, on the wire (spec section 6)
-	OrbitRate     = 2  // Hz, predicted path
-	InputTimeout  = 300 * time.Millisecond
-	PadSpacingDeg = 0.02 // pads in one complex, about 2.2 km apart; mirrored in web/src/net/protocol.ts
-	sendQueue     = 48
-	VoteBurst     = 4 // destination votes a player can change at once
-	VotePerSecond = 1 // refill rate; every change can post a room event to everyone
+	MaxPlayers      = 8
+	CrewSeats       = 4 // people per capsule
+	MaxRooms        = 32
+	TickRate        = 50 // Hz, physics
+	SnapshotRate    = 20 // Hz, on the wire (spec section 6)
+	OrbitRate       = 2  // Hz, predicted path
+	InputTimeout    = 300 * time.Millisecond
+	PadSpacingDeg   = 0.02 // pads in one complex, about 2.2 km apart; mirrored in web/src/net/protocol.ts
+	sendQueue       = 48
+	VoteBurst       = 4  // destination votes a player can change at once
+	VotePerSecond   = 1  // refill rate; every change can post a room event to everyone
+	SignalBurst     = 20 // WebRTC signals a pilot can send at once: an offer plus trickle ICE; well under sendQueue
+	SignalPerSecond = 8
 )
 
 // Player is one connected client. The room goroutine owns everything here except
@@ -30,6 +32,7 @@ type Player struct {
 	vessel  *Vessel
 	seat    int
 	vote    int // destination body id, 0 for no preference
+	voice   bool
 	votes   bucket
 	axes    input
 	axesAt  time.Time
@@ -82,6 +85,7 @@ type action struct {
 	p   *Player
 	in  *input
 	cmd *command
+	sig *signal
 }
 
 // Room is one shared session: one clock, one warp vote, up to MaxPlayers people
@@ -277,6 +281,14 @@ func (r *Room) apply(a action) {
 		return
 	}
 	v := p.vessel
+	if a.sig != nil {
+		// Only between two people who both joined voice, so nobody can be called
+		// by someone they never opted in to hear.
+		if q := r.players[a.sig.to]; q != nil && q != p && p.voice && q.voice {
+			q.send(encodeSignal(p.slot, a.sig.data))
+		}
+		return
+	}
 	if a.in != nil {
 		p.axes = *a.in
 		p.axesAt = time.Now()
@@ -289,6 +301,13 @@ func (r *Room) apply(a action) {
 			p.vote = c.arg
 			r.dirty = true
 			r.agree()
+		}
+		return
+	}
+	if c.cmd == cmdVoice {
+		if on := c.arg == 1; on != p.voice {
+			p.voice = on
+			r.dirty = true
 		}
 		return
 	}
@@ -415,7 +434,7 @@ func (r *Room) broadcast(telemetry []float64, withOrbit bool, orbit *[]float64) 
 		for _, p := range r.players {
 			if p != nil && p.vessel != nil {
 				v := p.vessel
-				roster = append(roster, rosterEntry{p.slot, v.id, p.seat, v.preset, v.flight.WarpLevel(), int(v.phase), p.vote, v.commander() == p, p.name})
+				roster = append(roster, rosterEntry{p.slot, v.id, p.seat, v.preset, v.flight.WarpLevel(), int(v.phase), p.vote, v.commander() == p, p.voice, p.name})
 			}
 		}
 		rosterMsg = encodeRoster(r.session.WarpLevel(), r.target, roster)

@@ -1,3 +1,4 @@
+import { Spinner } from '@heroui/react'
 import { Canvas } from '@react-three/fiber'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { countdownLine, lineForEvent, rocketEvent, say, unlockAudio } from './audio'
@@ -7,9 +8,10 @@ import { Lobby, savedPilot } from './cockpit/Lobby'
 import { NetClient, type JoinOptions } from './net/NetClient'
 import { bindKeys } from './input'
 import { World } from './scene/World'
+import { setAirDensity } from './scene/atmosphere'
 import { cycleCamMode } from './scene/view'
 import { loadSim, type OrbitalSim } from './sim/bridge'
-import { SimClient } from './sim/client'
+import { SimClient, type World as WorldParams } from './sim/client'
 import { I, Mode, Phase } from './sim/layout'
 
 function useSimClient() {
@@ -115,8 +117,11 @@ export default function App() {
   useCallouts(client)
   useAudioUnlock()
 
+  // A room always flies real Earth, so put the local core back to defaults first.
   const join = useCallback((opts: JoinOptions) => {
     if (!sim) return
+    sim.setWorld(sim.worldDefaults())
+    setAirDensity(1.225)
     setClient(new NetClient(sim, opts))
     setGen((g) => g + 1)
     setLobby('closed')
@@ -129,6 +134,11 @@ export default function App() {
     setClient(new SimClient(sim))
     setGen((g) => g + 1)
   }, [sim, setClient])
+
+  const worldApplied = useCallback((w: WorldParams) => {
+    setAirDensity(w.rho0)
+    setGen((g) => g + 1)
+  }, [])
 
   // Multiplayer is the default: rejoin with the saved callsign, or ask for one.
   useEffect(() => {
@@ -157,9 +167,10 @@ export default function App() {
 
   if (!client) {
     return (
-      <div className="splash">
-        <span className="brand">Orbital</span>
-        <p className="muted">{error ? `Could not start the physics core: ${error}` : 'Loading the physics core…'}</p>
+      <div className="splash grid place-content-center justify-items-center gap-3 text-center">
+        <span className="wordmark">Orbital</span>
+        {!error && <Spinner size="sm" />}
+        <p className="text-sm text-muted">{error ? `Could not start the physics core: ${error}` : 'Loading the physics core…'}</p>
       </div>
     )
   }
@@ -175,6 +186,7 @@ export default function App() {
         onHelp={setHelp}
         notice={notice}
         onMultiplayer={() => (client.online ? flySolo(client.preset) : setLobby('open'))}
+        onWorldApplied={worldApplied}
       />
       <MotionLook />
       {lobby !== 'closed' && (

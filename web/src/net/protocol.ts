@@ -5,6 +5,7 @@ export const Msg = {
   Hello: 0x01,
   Input: 0x02,
   Command: 0x03,
+  Signal: 0x04,
   Welcome: 0x10,
   Telemetry: 0x11,
   Orbit: 0x12,
@@ -12,9 +13,12 @@ export const Msg = {
   Roster: 0x14,
   Events: 0x15,
   Error: 0x16,
+  SignalIn: 0x17,
 } as const
 
-export const Cmd = { Launch: 1, Stage: 2, Mode: 3, Warp: 4, Reset: 5, Throttle: 6, Board: 7, Vote: 8 } as const
+export const Cmd = { Launch: 1, Stage: 2, Mode: 3, Warp: 4, Reset: 5, Throttle: 6, Board: 7, Vote: 8, Voice: 9 } as const
+export const MAX_SIGNAL = 6000 // mirrors server MaxSignal
+export const MAX_PLAYERS = 8
 export const BOARD_OWN = 255
 export const ROOM_SLOT = 255 // events with this slot are for the whole room
 
@@ -65,6 +69,17 @@ export function encodeCommand(cmd: number, arg = 0) {
   return new Uint8Array([Msg.Command, cmd & 0xff, Math.max(0, Math.min(255, Math.round(arg)))])
 }
 
+// encodeSignal wraps one WebRTC message for another pilot; null if it is too big.
+export function encodeSignal(to: number, payload: string) {
+  const body = new TextEncoder().encode(payload)
+  if (body.length === 0 || body.length > MAX_SIGNAL || to < 0 || to >= MAX_PLAYERS) return null
+  const b = new Uint8Array(2 + body.length)
+  b[0] = Msg.Signal
+  b[1] = to
+  b.set(body, 2)
+  return b
+}
+
 export interface Traffic {
   slot: number
   preset: number
@@ -82,6 +97,7 @@ export interface RosterEntry {
   vessel: number
   seat: number
   commander: boolean
+  voice: boolean
   preset: number
   wantWarp: number
   phase: number
@@ -104,6 +120,7 @@ export type Incoming =
   | { kind: 'roster'; warp: number; target: number; list: RosterEntry[] }
   | { kind: 'events'; list: WireEvent[] }
   | { kind: 'error'; code: number }
+  | { kind: 'signal'; from: number; payload: string }
 
 const TRAFFIC_ENTRY = 6 + 3 * 8 + 6 * 4
 
@@ -162,7 +179,7 @@ export function decode(buf: ArrayBuffer): Incoming | null {
           const len = b[o + 8]
           if (o + 9 + len > b.length) return null
           list.push({
-            slot: b[o], vessel: b[o + 1], seat: b[o + 2], commander: (b[o + 3] & 1) === 1,
+            slot: b[o], vessel: b[o + 1], seat: b[o + 2], commander: (b[o + 3] & 1) === 1, voice: (b[o + 3] & 2) === 2,
             preset: b[o + 4], wantWarp: b[o + 5], phase: b[o + 6], vote: b[o + 7], name: text(b, o + 9, len),
           })
           o += 9 + len
@@ -189,6 +206,9 @@ export function decode(buf: ArrayBuffer): Incoming | null {
       }
       case Msg.Error:
         return b.length === 2 ? { kind: 'error', code: b[1] } : null
+      case Msg.SignalIn:
+        if (b.length < 3 || b.length > 2 + MAX_SIGNAL || b[1] >= MAX_PLAYERS) return null
+        return { kind: 'signal', from: b[1], payload: text(b, 2, b.length - 2) }
     }
   } catch {
     return null

@@ -45,6 +45,8 @@ const (
 	MaxDebris        = 8
 	DebrisLifetime   = 1800.0 // s
 	CrashSpeed       = 12.0   // m/s, touchdowns faster than this destroy the vessel
+	StageCoast       = 3.0    // s between dropping a stage and lighting the next, as on real vehicles
+	SepPush          = 2.0    // m/s the separation springs push the stages apart
 	maxRealStep      = 0.25
 )
 
@@ -92,11 +94,16 @@ type Flight struct {
 	impactSpeed float64
 	endedAt     Vec3 // planet-fixed rest position once Ended
 	peakQ       float64
+	maxAltitude float64
+	dragLoss    float64
+	gravityLoss float64
 	maxQPassed  bool
 	events      []Event
 
-	stepTime float64 // sim time at the start of the integrator step being guided
-	transfer transferState
+	stepTime   float64 // sim time at the start of the integrator step being guided
+	relight    float64 // sim time the next stage lights, while relighting
+	relighting bool
+	transfer   transferState
 }
 
 func NewFlight(body *Body, p Preset) *Flight {
@@ -175,13 +182,14 @@ func (f *Flight) Stage() {
 		f.addDebris(Debris{
 			Body:  f.Body,
 			Stage: f.Vessel.Active - 1,
-			State: State{R: f.State.R, V: f.State.V.Sub(axis.Scale(0.5)), M: m},
+			State: State{R: f.State.R, V: f.State.V.Sub(axis.Scale(SepPush)), M: m},
 			Craft: Craft{DryMass: m, Cd: st.Cd, Area: math.Pi * r * r},
 			Axis:  axis,
 		})
 		// The state position is the base of the stack, which is now the top of the dropped stage.
 		f.State.R = f.State.R.Add(axis.Scale(st.Length))
-		f.State.V = f.State.V.Add(axis.Scale(0.5 * m / f.Vessel.Mass()))
+		f.State.V = f.State.V.Add(axis.Scale(SepPush * m / f.Vessel.Mass()))
+		f.relight, f.relighting = f.stepTime+StageCoast, true
 	}
 	f.State.M = f.Vessel.Mass()
 	f.emit("stage", st.Name+" separation")
@@ -348,16 +356,45 @@ func (f *Flight) attitudeVector(pitch, heading float64) Vec3 {
 
 func (f *Flight) direction() Vec3 { return f.attitudeVector(f.Pitch, f.Heading) }
 
+// thrustLevel is the throttle the engine actually runs at: nothing during the
+// coast after a stage drops, so the spent stage can fall clear first.
+func (f *Flight) thrustLevel() float64 {
+	if f.relighting {
+		if f.stepTime < f.relight {
+			return 0
+		}
+		f.relighting = false
+		if f.Throttle > 0 {
+			f.emit("ignition", f.Vessel.ActiveStage().Name+" ignition")
+		}
+	}
+	return f.Throttle
+}
+
+// relightStepLimit ends a coasting step at the moment the next stage lights.
+func (f *Flight) relightStepLimit(rem float64) float64 {
+	if !f.relighting || f.relight <= f.stepTime {
+		return rem
+	}
+	return math.Min(rem, math.Max(f.relight-f.stepTime, 1e-3))
+}
+
 func (f *Flight) pointAt(d Vec3) {
-	d = d.Unit()
 	if d.Norm() == 0 {
 		return
 	}
+	f.PitchCmd, f.HeadingCmd = f.anglesOf(d, f.HeadingCmd)
+}
+
+// anglesOf is the pitch from vertical and heading of d in the local frame. A
+// vertical d has no heading, so the old one is kept.
+func (f *Flight) anglesOf(d Vec3, heading float64) (float64, float64) {
+	d = d.Unit()
 	up, east, north := f.localFrame()
-	f.PitchCmd = clampedAcos(d.Dot(up))
 	if h := d.Sub(up.Scale(d.Dot(up))); h.Norm() > 1e-9 {
-		f.HeadingCmd = wrap2pi(math.Atan2(h.Dot(east), h.Dot(north)))
+		heading = wrap2pi(math.Atan2(h.Dot(east), h.Dot(north)))
 	}
+	return clampedAcos(d.Dot(up)), heading
 }
 
 func approach(cur, target, maxStep float64) float64 {
@@ -422,10 +459,15 @@ func (f *Flight) integrate(dt float64) {
 		f.stepTime = end - rem
 		f.guide()
 		craft := f.Vessel.Craft()
-		ctl := Control{Throttle: f.Throttle, Dir: f.direction()}
+		ctl := Control{Throttle: f.thrustLevel(), Dir: f.direction()}
+		// With the engine off at high warp nothing turns the vessel, so it keeps
+		// its direction in space instead of swinging round with the horizon.
+		// Autopilots slew to their burn attitude once warp ramps down.
+		coast := f.Throttle == 0 && f.Clock.Warp() > PhysicsWarpLimit
+		holdCmd := f.attitudeVector(f.PitchCmd, f.HeadingCmd)
 		before := f.State.V.Sub(f.Body.SurfaceVelocity(f.State.R)).Norm()
 
-		s, h, hit := craft.Step(f.Body, f.State, ctl, f.transferStepLimit(rem))
+		s, h, hit := craft.Step(f.Body, f.State, ctl, f.relightStepLimit(f.transferStepLimit(rem)))
 		if h == 0 {
 			return
 		}
@@ -433,9 +475,18 @@ func (f *Flight) integrate(dt float64) {
 		used := f.State.M - s.M
 		f.State = s
 		f.syncPropellant(craft, used)
-		f.slew(h)
+		f.trackLosses(craft, used > 0, h)
+		if !coast {
+			f.slew(h)
+		}
 		if b, ns := Transition(f.Body, f.State, end-rem); b != f.Body {
 			f.changePrimary(b, ns)
+		}
+		if coast {
+			f.Pitch, f.Heading = f.anglesOf(ctl.Dir, f.Heading)
+			if f.Mode == Manual {
+				f.PitchCmd, f.HeadingCmd = f.anglesOf(holdCmd, f.HeadingCmd)
+			}
 		}
 
 		if !f.lifted && f.Body.Altitude(s.R) > 1 {

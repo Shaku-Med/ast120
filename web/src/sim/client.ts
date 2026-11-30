@@ -40,6 +40,49 @@ export interface CheckRow {
   pass: boolean
 }
 
+export interface World {
+  gravity: number
+  rho0: number
+  scaleHeight: number
+  isp: number
+  cd: number
+  radius: number
+}
+
+export interface Report {
+  phase: number
+  met: number
+  deltaVBudget: number
+  deltaVSpent: number
+  dragLoss: number
+  gravityLoss: number
+  maxAltitude: number
+  maxQ: number
+  orbitalSpeed: number
+  apoapsis: number
+  periapsis: number
+  inOrbit: boolean
+  impactSpeed: number
+}
+
+export type CalcResult = { ok: true; values: Record<string, number> } | { ok: false; error: string }
+
+const WORLD_KEYS = ['gravity', 'rho0', 'scaleHeight', 'isp', 'cd', 'radius'] as const
+
+function parseObject(raw: string): Record<string, unknown> | null {
+  try {
+    const v: unknown = JSON.parse(raw)
+    return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null
+  } catch {
+    return null
+  }
+}
+
+function asWorld(o: Record<string, unknown> | null): World | null {
+  if (!o || !WORLD_KEYS.every((k) => typeof o[k] === 'number')) return null
+  return o as unknown as World
+}
+
 export interface Axes {
   pitch: number
   yaw: number
@@ -173,5 +216,35 @@ export class SimClient {
 
   validate(): CheckRow[] {
     return parseArray(this.sim.validate(), isCheck)
+  }
+
+  world(): World | null { return asWorld(parseObject(this.sim.world())) }
+  worldDefaults(): World | null { return asWorld(parseObject(this.sim.worldDefaults())) }
+
+  // setWorld rebuilds the flight on the pad with new world parameters. The Go
+  // side range checks every value; the message comes back on a bad one.
+  setWorld(w: World): string | null {
+    const o = parseObject(this.sim.setWorld(JSON.stringify(w)))
+    if (!o) return 'The physics core did not answer'
+    if (typeof o.error === 'string') return o.error
+    this.log = []
+    this.milestones.clear()
+    this.refresh()
+    this.notify()
+    return null
+  }
+
+  report(): Report | null {
+    const o = parseObject(this.sim.report())
+    return o && typeof o.deltaVSpent === 'number' ? (o as unknown as Report) : null
+  }
+
+  calc(kind: string, inputs: Record<string, number>): CalcResult {
+    const o = parseObject(this.sim.calc(kind, JSON.stringify(inputs)))
+    if (!o) return { ok: false, error: 'The physics core did not answer' }
+    if (typeof o.error === 'string') return { ok: false, error: o.error }
+    const values: Record<string, number> = {}
+    for (const [k, v] of Object.entries(o)) if (typeof v === 'number') values[k] = v
+    return { ok: true, values }
   }
 }

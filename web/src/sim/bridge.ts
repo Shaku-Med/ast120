@@ -12,6 +12,11 @@ export interface OrbitalSim {
   orbit(out: Uint8Array): number
   events(): string
   validate(): string
+  world(): string
+  worldDefaults(): string
+  setWorld(json: string): string
+  report(): string
+  calc(kind: string, inputs: string): string
 }
 
 interface GoRuntime {

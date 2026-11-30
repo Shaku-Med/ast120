@@ -1,3 +1,4 @@
+import { Alert, Button, ToggleButton, ToggleButtonGroup } from '@heroui/react'
 import { useEffect, useRef } from 'react'
 import * as fmt from '../format'
 import type { NetClient } from '../net/NetClient'
@@ -5,6 +6,8 @@ import { useSim } from '../scene/Rocket'
 import { labels } from '../scene/labels'
 import { CREW_SEATS, DESTINATIONS, destinationName, NO_DESTINATION } from '../net/protocol'
 import { Phase } from '../sim/layout'
+import { Panel } from './ui'
+import { VoiceDot, VoicePanel } from './Voice'
 
 // Name tags over other pilots' vessels. Positions come from the scene each frame;
 // this only moves the elements, so React does not re-render at frame rate.
@@ -65,44 +68,59 @@ const PHASE = ['On the pad', 'Counting down', 'Flying', 'Ended']
 
 // Crew lists the room by rocket. While both rockets sit on the pad you can take
 // a free seat in someone else's, or step back out to your own.
-export function Crew({ client }: { client: NetClient }) {
+export function Crew({ client, bare }: { client: NetClient; bare?: boolean }) {
   useSim(client)
   const vessels = [...new Set(client.roster.map((r) => r.vessel))].sort((a, b) => a - b)
   const me = client.me()
-  return (
-    <div className="group crew">
-      <h3>Room {client.room || '…'}<span className="dim">{client.roster.length}/8</span></h3>
-      {client.status === 'connecting' && <div className="row dim"><span className="label">Connecting…</span></div>}
-      {vessels.map((id) => {
-        const crew = client.crewOf(id)
-        const mine = id === client.vessel
-        const head = crew[0]
-        return (
-          <div key={id} className={`ship${mine ? ' me' : ''}`}>
-            <div className="ship-head">
-              <span>{client.presets[head.preset]?.name}</span>
-              <span className="label">{PHASE[head.phase] ?? ''} · {crew.length}/{CREW_SEATS}</span>
+  const body = (
+    <>
+      {client.status === 'connecting' && <p className="text-xs text-muted">Connecting…</p>}
+      <div className="flex flex-col gap-1">
+        {vessels.map((id) => {
+          const crew = client.crewOf(id)
+          const mine = id === client.vessel
+          const head = crew[0]
+          return (
+            <div key={id} className={`rounded-md px-2 py-1.5 ${mine ? 'bg-default' : ''}`}>
+              <div className="flex items-baseline justify-between gap-3 text-sm font-medium">
+                <span>{client.presets[head.preset]?.name}</span>
+                <span className="text-xs font-normal text-muted">{PHASE[head.phase] ?? ''} · {crew.length}/{CREW_SEATS}</span>
+              </div>
+              <ul className="mt-1 flex flex-col gap-0.5">
+                {crew.map((r) => (
+                  <li key={r.slot} className="flex justify-between gap-3 text-[13px]">
+                    <span className="flex items-center">
+                      {r.voice && <VoiceDot client={client} slot={r.slot} />}
+                      {r.name}{r.slot === client.slot && <span className="text-muted">&nbsp;(you)</span>}
+                    </span>
+                    <span className="text-xs text-muted">
+                      {r.commander ? 'Commander' : `Seat ${r.seat + 1}`} · {r.vote ? destinationName(r.vote) : 'No vote'}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {client.canBoard(id) && <Button size="sm" variant="ghost" className="mt-1" onPress={() => client.board(id)}>Take a seat</Button>}
+              {mine && crew.length > 1 && head.phase === Phase.Prelaunch && me && (
+                <Button size="sm" variant="ghost" className="mt-1" onPress={() => client.stepOut()}>
+                  {me.commander ? 'Hand over and leave' : 'Back to my rocket'}
+                </Button>
+              )}
             </div>
-            <ul className="seats">
-              {crew.map((r) => (
-                <li key={r.slot}>
-                  <span>{r.name}{r.slot === client.slot && <span className="dim"> (you)</span>}</span>
-                  <span className="label">
-                    {r.commander ? 'Commander' : `Seat ${r.seat + 1}`} · {r.vote ? destinationName(r.vote) : 'No vote'}
-                  </span>
-                </li>
-              ))}
-            </ul>
-            {client.canBoard(id) && <button className="text" onClick={() => client.board(id)}>Take a seat</button>}
-            {mine && crew.length > 1 && head.phase === Phase.Prelaunch && me && (
-              <button className="text" onClick={() => client.stepOut()}>{me.commander ? 'Hand over and leave' : 'Back to my rocket'}</button>
-            )}
-          </div>
-        )
-      })}
-      {client.error && <p className="error">{client.error}</p>}
-    </div>
+          )
+        })}
+      </div>
+      <div className="mt-2 border-t border-border pt-2.5">
+        <VoicePanel client={client} />
+      </div>
+      {client.error && (
+        <Alert status="danger" className="mt-2">
+          <Alert.Content><Alert.Description>{client.error}</Alert.Description></Alert.Content>
+        </Alert>
+      )}
+    </>
   )
+  if (bare) return body
+  return <Panel title={`Room ${client.room || '…'}`} aside={`${client.roster.length}/8`}>{body}</Panel>
 }
 
 // Destination is the room's vote. Each person picks one; the room has a target
@@ -117,24 +135,26 @@ export function Destination({ client }: { client: NetClient }) {
       ? `${client.roster.filter((r) => r.vote === mine).length} of ${total} picked the ${destinationName(mine)}`
       : 'No destination yet'
   return (
-    <div className="group destination">
-      <h3>Destination</h3>
-      <div className="keys" role="radiogroup" aria-label="Vote for a destination">
+    <div className="flex flex-col gap-2">
+      <span className="caps">Destination</span>
+      <ToggleButtonGroup
+        aria-label="Vote for a destination"
+        selectionMode="single"
+        size="sm"
+        fullWidth
+        selectedKeys={mine ? [String(mine)] : []}
+        onSelectionChange={(keys) => {
+          const k = [...keys][0]
+          client.vote(k === undefined ? NO_DESTINATION : Number(k))
+        }}
+      >
         {DESTINATIONS.map((d) => (
-          <button
-            key={d.id}
-            role="radio"
-            aria-checked={mine === d.id}
-            className={mine === d.id ? 'on' : ''}
-            disabled={!d.open}
-            onClick={() => client.vote(mine === d.id ? NO_DESTINATION : d.id)}
-          >
-            {d.name}
-            {!d.open && <span className="dim">later</span>}
-          </button>
+          <ToggleButton key={d.id} id={String(d.id)} isDisabled={!d.open}>
+            {d.open ? d.name : `${d.name} (later)`}
+          </ToggleButton>
         ))}
-      </div>
-      <p className={client.roomTarget ? 'agreed' : 'dim'}>{status}</p>
+      </ToggleButtonGroup>
+      <p className={`text-xs ${client.roomTarget ? 'font-medium' : 'text-muted'}`}>{status}</p>
     </div>
   )
 }

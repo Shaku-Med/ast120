@@ -25,15 +25,15 @@ export function palette(): Palette {
   const s = getComputedStyle(document.documentElement)
   const v = (name: string, a = 1) => `hsl(${s.getPropertyValue(name).trim()} / ${a})`
   return {
-    bg: v('--background'),
-    panel: v('--card'),
-    fg: v('--foreground'),
-    muted: v('--muted-foreground'),
-    line: v('--border'),
-    accent: v('--accent'),
-    bad: v('--destructive'),
-    sky: v('--muted'),
-    ground: v('--accent', 0.55),
+    bg: v('--zn-bg'),
+    panel: v('--zn-card'),
+    fg: v('--zn-fg'),
+    muted: v('--zn-muted-fg'),
+    line: v('--zn-border'),
+    accent: v('--zn-accent'),
+    bad: v('--zn-danger'),
+    sky: v('--zn-muted'),
+    ground: v('--zn-accent', 0.55),
   }
 }
 

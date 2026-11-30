@@ -57,7 +57,7 @@ func (f *Flight) Telemetry() Telemetry {
 		Time: now, Countdown: math.Max(f.countdown, 0), Warp: f.Clock.Warp(), WarpLevel: f.warpLevel,
 		Phase: f.Phase, Mode: f.Mode, AscentDone: f.ascent == ascentDone,
 		R: s.R.Add(off), V: s.V.Add(offV), Dir: f.direction(),
-		Mass: s.M, Throttle: f.Throttle, Pitch: f.Pitch, Heading: f.Heading,
+		Mass: s.M, Throttle: f.shownThrottle(), Pitch: f.Pitch, Heading: f.Heading,
 		Stage: v.Active, Stages: len(v.Preset.Stages), StackLength: v.StackLength(),
 		Altitude:      b.Altitude(s.R),
 		SurfaceSpeed:  s.V.Sub(b.SurfaceVelocity(s.R)).Norm(),
@@ -150,4 +150,13 @@ func (f *Flight) OrbitPath(n int) []Vec3 {
 		pts[i] = p.Add(off)
 	}
 	return pts
+}
+
+// shownThrottle is what the engine is doing right now, so the flame and the
+// sound cut out during the coast after staging.
+func (f *Flight) shownThrottle() float64 {
+	if f.relighting && f.Clock.Now() < f.relight {
+		return 0
+	}
+	return f.Throttle
 }

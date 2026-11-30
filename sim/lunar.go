@@ -274,6 +274,9 @@ func (f *Flight) transferGuidance() {
 			f.endTransfer("orbit", fmt.Sprintf("%s orbit, %.0f × %.0f km", b.Name,
 				(el.Periapsis()-b.Radius)/1000, (el.Apoapsis()-b.Radius)/1000))
 			t.phase = transferDone
+			// Arrived: back to real time, or the clock jumps straight back to the
+			// warp asked for on the way out and the new orbit whips past.
+			f.warpLevel = 0
 			return
 		}
 		f.Throttle = f.trimThrottle(need)

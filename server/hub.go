@@ -10,12 +10,12 @@ import (
 )
 
 const (
-	MaxConnsPerIP   = 4
-	ConnBurstPerIP  = 6               // new connections allowed at once
-	ConnRefillPerIP = 6 * time.Second // one more every this long
+	MaxConnsPerIP   = 12              // a classroom shares one public address: a full room plus reconnects
+	ConnBurstPerIP  = 12              // new connections allowed at once
+	ConnRefillPerIP = 3 * time.Second // one more every this long
 	MsgBurst        = 120
 	MsgPerSecond    = 60
-	HelloTimeout    = 5 * time.Second
+	HelloTimeout    = 15 * time.Second // a slow laptop rebuilding the scene on join can stall this long
 	IdleTimeout     = 30 * time.Second
 	PingEvery       = 15 * time.Second
 	maxTrackedIPs   = 16384
@@ -209,6 +209,7 @@ func (h *Hub) serve(c *Conn) {
 	defer h.leave(room, p)
 
 	limit := newBucket(MsgBurst, MsgPerSecond, time.Now())
+	signals := newBucket(SignalBurst, SignalPerSecond, time.Now())
 	for {
 		msg, err := c.ReadMessage()
 		if err != nil {
@@ -239,6 +240,16 @@ func (h *Hub) serve(c *Conn) {
 				return
 			}
 			a = action{p: p, cmd: &cmd}
+		case msgSignal:
+			sig, err := parseSignal(msg)
+			if err != nil {
+				c.Close(closePolicy, "bad signal")
+				return
+			}
+			if !signals.take(time.Now()) {
+				continue // a flood of signals is dropped, not relayed
+			}
+			a = action{p: p, sig: &sig}
 		default:
 			c.Close(closePolicy, "unexpected message")
 			return

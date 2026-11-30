@@ -9,10 +9,35 @@ Browser rocket flight simulator with real orbital mechanics. Full spec in
 | --- | --- |
 | 0 Physics core and validation suite | Done, all checks pass |
 | 1 Single player 3D launch to orbit, cockpit HUD | Done |
-| 2 Adjustable world parameters | Next |
+| 2 Adjustable world parameters | Done: World lab, flight results with drag and gravity losses, calculators (solo) |
 | 3 Multiplayer shared world, authoritative server | Working, simplified netcode (see below) |
-| 4 Voice comms, cockpit crews, ground control | Shared cockpits for up to 4 crew; voice chat not started |
+| 4 Voice comms, cockpit crews, ground control | Shared cockpits for up to 4 crew and room voice chat; no ground control or proximity channels |
 | 5 Moon and Mars transfers | Moon done: patched conics, window countdown, transfer autopilot, room vote. Mars not started |
+
+## World lab and calculators
+
+**World lab** (top bar) is the spec section 8 experiment. Change surface
+gravity, sea level air density, scale height, engine Isp, drag coefficient or
+planet radius, or pick a preset (No air, Thick air, Heavy world, Mars like,
+Better engines). Apply puts the rocket back on the pad in that world. Gravity
+and radius set μ = g·R², Isp scales every stage by Isp / 300, and the sky and
+clouds thin out with the air. Every value is range checked in Go
+(`sim/world.go`).
+
+Once you launch, the **Results** panel shows the Δv in the tanks, Δv spent, and
+how much went to drag and to gravity, integrated step by step. Try Real Earth
+and No air with the Ascent autopilot: the vacuum flight has zero drag loss and
+reaches orbit for less Δv.
+
+**Calculators** take your own numbers for the rocket equation, circular and
+escape speed, an elliptical orbit, a Hohmann transfer (with Earth to Mars,
+LEO to GEO and LEO to Moon presets) and drag. They call `sim.Calc` through the
+WebAssembly build, so the answers use the same constants the simulator flies on.
+
+A multiplayer room always flies real Earth; the lab is for solo flights.
+
+The interface is built with HeroUI v3 on Tailwind CSS v4, themed to the zinc
+palette in `web/src/styles.css`.
 
 ## Run it
 
@@ -107,7 +132,7 @@ and move the phone to look around the cabin; **Re-centre** makes the way you are
 holding it count as straight ahead. iPhones ask for permission on that tap.
 
 Go through the built server rather than the Vite dev proxy for this: behind the
-proxy every player looks like 127.0.0.1 and the per address cap of 4 sockets
+proxy every player looks like 127.0.0.1 and the per address cap of 12 sockets
 applies to all of them together. See `.env.example` for the variables.
 
 ### Hosting on Render (free)
@@ -167,11 +192,12 @@ How a room works:
 - Clients send held keys and commands, never positions. The server owns the
   trajectory.
 
-Limits and checks on the server: an origin allow list; at most 4 sockets and
-one new connection every 6 seconds (burst 6) per address; 60 messages a second
-per socket (burst 120); client messages capped at 64 bytes; callsign and room
+Limits and checks on the server: an origin allow list; at most 12 sockets and
+one new connection every 3 seconds (burst 12) per address, so a classroom
+behind one school address still fits a full room; 60 messages a second
+per socket (burst 120); client messages capped at 64 bytes, except voice call setup at 6 KB and 8 a second (burst 20); callsign and room
 names checked against strict patterns on both sides; 8 pilots a room and 32
-rooms; a hello within 5 seconds; clients that cannot keep up are dropped instead
+rooms; a hello within 15 seconds; clients that cannot keep up are dropped instead
 of slowing the room. No addresses or internal ids reach other players.
 
 What is simplified compared with spec section 6:
@@ -190,6 +216,32 @@ What is simplified compared with spec section 6:
 - WebSocket framing is written by hand on the standard library (`server/ws.go`)
   instead of adding a dependency. It speaks only what this game needs: masked
   binary frames, no fragmentation, no extensions.
+
+### Voice chat
+
+**Join voice** in the Room panel to talk to the other pilots in the room. Your
+mic is open while **Mic on** is lit; mute it and hold **V** (or the Hold to talk
+button) to talk like a push to talk radio. **Radio filter** band limits voices
+to 320 to 3200 Hz like a headset; turn it off for full range. A dot before each
+name fills in while that pilot is talking.
+
+It is a WebRTC mesh (spec section 7). The server only relays the offers,
+answers and ICE candidates over the game socket, and only between two pilots
+who have both joined voice; the audio goes straight between browsers. The lower
+slot always places the call. Every relayed message is size checked on the server
+and parsed against a strict shape in the browser before it reaches WebRTC.
+
+Things to know:
+
+- The microphone needs a secure page: https (Render, or `-tls` on the LAN) or
+  localhost.
+- People in voice can see each other's network address, because that is how
+  peer to peer audio works. The panel says so before you join.
+- There is a free public STUN server but no TURN relay (that is a paid service),
+  so a strict school or office network can block the audio even when the game
+  itself works. The room panel still shows who is in voice.
+- Not done from spec section 7: ground control radio, proximity channels and
+  light delay.
 
 ## Sound
 
@@ -233,6 +285,12 @@ stage carry on. Thrust is the sum of the lit engines and Isp is their
 flow-weighted mean, so the rocket equation still falls out of the integration
 (`TestSideBoostersBurnWithCore` checks the flown Δv against the analytic one).
 
+In a serial stack the upper stage does not light the moment the one below drops.
+Separation pushes the two apart at 2 m/s (momentum is conserved, so the
+heavier upper stage barely moves), then there is a 3 second coast before
+ignition, like a real rocket, so the spent stage visibly falls away first. The
+throttle readout shows 0 until the engine lights.
+
 Spent stages and boosters become debris with their own physics and drift apart
 from the vehicle. Each preset's models are built once and only shown or hidden
 at staging, so separation does not hitch.
@@ -262,6 +320,11 @@ The Moon flies its real semi-major axis and eccentricity, in Earth's equatorial
 plane (this Earth has no axial tilt and every pad is on the equator). Only one
 body pulls at a time; crossing a sphere of influence re-expresses the state
 relative to the new primary (spec 4.4).
+
+While coasting under high time warp (engine off, above 4x), the vessel holds
+its attitude fixed in space instead of turning with the local horizon, so a
+parked orbit does not spin. The chase camera also turns its frame slowly at high
+warp, and reaching lunar orbit drops the warp back to 1x.
 
 **Physics checks** in the top bar runs the full validation suite inside the
 browser and shows analytic and simulated values side by side.

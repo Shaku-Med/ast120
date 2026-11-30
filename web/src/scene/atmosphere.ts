@@ -21,6 +21,12 @@ export const atmoUniforms = {
   uTime: { value: 0 },
   uSpin: { value: new THREE.Matrix3() }, // render axes to planet fixed
   uSite: { value: new THREE.Vector3(1, 0, 0) }, // own pad, planet fixed, render axes
+  uAir: { value: 1 }, // surface density relative to real Earth, from the world settings
+}
+
+// setAirDensity follows the world's ρ₀, so a thinner or thicker atmosphere looks it.
+export function setAirDensity(rho0: number) {
+  atmoUniforms.uAir.value = Math.max(0, rho0 / 1.225)
 }
 
 export const noiseGLSL = /* glsl */ `
@@ -42,6 +48,7 @@ uniform float uRa;
 uniform float uTime;
 uniform mat3 uSpin;
 uniform vec3 uSite;
+uniform float uAir;
 #ifndef PI
 #define PI 3.141592653589793
 #endif
@@ -56,7 +63,7 @@ const vec3 SKY_TINT = vec3(${SKY_TINT.join(', ')});
 
 // Irradiance from the sky dome on a surface facing up, at altitude h km.
 vec3 skyIrradiance(float ndl, float h) {
-  return SKY_TINT * SUN_I * smoothstep(-0.2, 0.3, ndl) * exp(-max(h, 0.0) / HR);
+  return SKY_TINT * SUN_I * min(uAir, 1.0) * smoothstep(-0.2, 0.3, ndl) * exp(-max(h, 0.0) / HR);
 }
 
 vec2 sphereHit(vec3 ro, vec3 rd, float r) {
@@ -69,9 +76,9 @@ vec2 sphereHit(vec3 ro, vec3 rd, float r) {
 }
 
 vec3 extinction(float h, out float dR, out float dM) {
-  dR = exp(-max(h, 0.0) / HR);
-  dM = exp(-max(h, 0.0) / HM);
-  float dO = max(0.0, 1.0 - abs(h - 25.0) / 15.0);
+  dR = uAir * exp(-max(h, 0.0) / HR);
+  dM = uAir * exp(-max(h, 0.0) / HM);
+  float dO = uAir * max(0.0, 1.0 - abs(h - 25.0) / 15.0);
   return BR * dR + BME * dM + OZ * dO;
 }
 
@@ -145,7 +152,7 @@ float cloudCover(vec3 p, float detail) {
   return c * c * (1.0 - site);
 }
 
-float cloudAt(vec3 pKm, float detail) { return cloudCover(uSpin * normalize(pKm), detail); }
+float cloudAt(vec3 pKm, float detail) { return min(uAir, 1.0) * cloudCover(uSpin * normalize(pKm), detail); }
 
 // First crossing of the cloud shell along the ray, shaded. rgb is radiance at the
 // cloud, a its opacity, tc the distance in km.
@@ -192,9 +199,10 @@ float cloudShadow(vec3 pKm) {
 
 // CPU twins of the GLSL, used to colour the sun and sky light on standard materials.
 function extinctionJS(h: number, out: number[]) {
-  const dR = Math.exp(-Math.max(h, 0) / HR)
-  const dM = Math.exp(-Math.max(h, 0) / HM)
-  const dO = Math.max(0, 1 - Math.abs(h - 25) / 15)
+  const air = atmoUniforms.uAir.value
+  const dR = air * Math.exp(-Math.max(h, 0) / HR)
+  const dM = air * Math.exp(-Math.max(h, 0) / HM)
+  const dO = air * Math.max(0, 1 - Math.abs(h - 25) / 15)
   for (let i = 0; i < 3; i++) out[i] = BR[i] * dR + BM * 1.11 * dM + OZ[i] * dO
   return { dR, dM }
 }
@@ -234,6 +242,6 @@ export function sunColor(camKm: THREE.Vector3, sun: THREE.Vector3, rg: number, o
 export function skyAmbient(camKm: THREE.Vector3, sun: THREE.Vector3, rg: number, out: THREE.Color) {
   const h = camKm.length() - rg
   const ndl = q.copy(camKm).normalize().dot(sun)
-  const k = SUN_I * THREE.MathUtils.smoothstep(ndl, -0.2, 0.3) * Math.exp(-Math.max(h, 0) / HR)
+  const k = SUN_I * Math.min(atmoUniforms.uAir.value, 1) * THREE.MathUtils.smoothstep(ndl, -0.2, 0.3) * Math.exp(-Math.max(h, 0) / HR)
   return out.setRGB(SKY_TINT[0] * k, SKY_TINT[1] * k, SKY_TINT[2] * k)
 }

@@ -272,6 +272,7 @@ func TestCondorFromThePadToTheMoon(t *testing.T) {
 	if f.Mode != TransferAuto {
 		t.Fatalf("transfer autopilot refused: %v", f.DrainEvents())
 	}
+	f.warpLevel = 5 // a request only: this loop ticks the clock itself
 	var events []Event
 	for f.Clock.Now() < 12*86400 && f.Phase == Flying && f.Mode == TransferAuto {
 		f.Advance(f.Clock.Tick(2))
@@ -282,7 +283,32 @@ func TestCondorFromThePadToTheMoon(t *testing.T) {
 	}
 	tel := f.Telemetry()
 	t.Logf("lunar orbit %.0f × %.0f km, %.0f m/s left", tel.Periapsis/1000, tel.Apoapsis/1000, tel.DeltaV)
+	if f.WarpLevel() != 0 {
+		t.Errorf("warp request still level %d after arriving", f.WarpLevel())
+	}
 	if tel.Periapsis < 30e3 {
 		t.Errorf("periapsis %.0f m is too low", tel.Periapsis)
+	}
+}
+
+// TestCoastingHoldsAttitude: at full warp in lunar orbit the vessel must not
+// swing round with the horizon several times a second.
+func TestCoastingHoldsAttitude(t *testing.T) {
+	sys := NewSolarSystem()
+	clock := NewClock(5e5)
+	f := inOrbit(clock, sys.Earth, lunarStage, 200e3, 0)
+	r := sys.Moon.Radius + 100e3
+	f.changePrimary(sys.Moon, State{R: Vec3{r, 0, 0}, V: Vec3{0, CircularVelocity(sys.Moon.Mu, r), 0}, M: f.Vessel.Mass()})
+	f.Throttle = 0
+	f.SetWarpLevel(len(WarpLevels) - 1)
+	start := f.direction()
+	for i := 0; i < 600; i++ {
+		f.Update(1.0 / 60)
+	}
+	if clock.Warp() != WarpLevels[len(WarpLevels)-1] {
+		t.Fatalf("warp %g", clock.Warp())
+	}
+	if turn := clampedAcos(start.Dot(f.direction())); turn > 1e-6 {
+		t.Errorf("vessel turned %.1f° while coasting", turn*180/math.Pi)
 	}
 }

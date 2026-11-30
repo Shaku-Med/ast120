@@ -16,7 +16,9 @@ import (
 //	0x01 hello   u8 preset, u8 nameLen, name, u8 roomLen, room
 //	0x02 input   i8 pitch, i8 yaw, i8 throttle        (axes ×127)
 //	0x03 command u8 cmd, u8 arg       (board: arg = vessel id, 255 = back to your own rocket;
-//	                                   vote: arg = destination body id, 0 = no preference)
+//	                                   vote: arg = destination body id, 0 = no preference;
+//	                                   voice: arg = 1 to join the room's voice chat, 0 to leave)
+//	0x04 signal  u8 to, payload       (WebRTC offer, answer or ICE candidate for one pilot, opaque here)
 //
 // Server to client
 //
@@ -25,14 +27,16 @@ import (
 //	0x12 orbit     u16 points, points × 3 × f64       (your predicted path)
 //	0x13 traffic   f64 time, u8 n, n × trafficEntry   (every other vessel, slot = vessel id)
 //	0x14 roster    u8 sessionWarp, u8 target, u8 n, n × (u8 slot, u8 vessel, u8 seat, u8 flags, u8 preset, u8 wantWarp, u8 phase, u8 vote, u8 nameLen, name)
-//	               flags bit 0: this person commands the vessel
+//	               flags bit 0: this person commands the vessel, bit 1: this person is in voice chat
 //	               target: the destination everyone in the room voted for, 0 until they agree
 //	0x15 events    u8 n, n × (f64 t, u8 slot, u8 kindLen, kind, u8 textLen, text)   (slot 255: the whole room)
 //	0x16 error     u8 code
+//	0x17 signal    u8 from, payload                 (relayed from another pilot in voice chat)
 const (
 	msgHello     = 0x01
 	msgInput     = 0x02
 	msgCommand   = 0x03
+	msgSignal    = 0x04
 	msgWelcome   = 0x10
 	msgTelemetry = 0x11
 	msgOrbit     = 0x12
@@ -40,6 +44,7 @@ const (
 	msgRoster    = 0x14
 	msgEvents    = 0x15
 	msgError     = 0x16
+	msgSignalIn  = 0x17
 
 	cmdLaunch   = 1
 	cmdStage    = 2
@@ -49,6 +54,7 @@ const (
 	cmdThrottle = 6
 	cmdBoard    = 7
 	cmdVote     = 8
+	cmdVoice    = 9
 
 	boardOwn = 255
 	roomSlot = 255
@@ -59,7 +65,8 @@ const (
 	errRateLimited = 4
 	errTooMany     = 5
 
-	maxClientMessage = 64
+	MaxSignal        = 6000 // bytes of SDP or ICE per signal; an audio only offer is about 2 KB
+	maxClientMessage = 2 + MaxSignal
 	trafficEntrySize = 6 + 3*8 + 6*4
 )
 
@@ -116,13 +123,37 @@ func parseCommand(b []byte) (command, error) {
 		return command{}, errShort
 	}
 	c := command{int(b[1]), int(b[2])}
-	if c.cmd < cmdLaunch || c.cmd > cmdVote {
+	if c.cmd < cmdLaunch || c.cmd > cmdVoice {
+		return command{}, errUnknown
+	}
+	if c.cmd == cmdVoice && c.arg > 1 {
 		return command{}, errUnknown
 	}
 	if c.cmd == cmdVote && c.arg != 0 && !sim.IsDestination(c.arg) {
 		return command{}, errDestination
 	}
 	return c, nil
+}
+
+type signal struct {
+	to   int
+	data []byte
+}
+
+// parseSignal checks the envelope only. The payload is relayed untouched to one
+// pilot, whose browser validates it; the server never interprets it.
+func parseSignal(b []byte) (signal, error) {
+	if len(b) < 3 || len(b) > 2+MaxSignal {
+		return signal{}, errShort
+	}
+	if int(b[1]) >= MaxPlayers {
+		return signal{}, errUnknown
+	}
+	return signal{int(b[1]), append([]byte(nil), b[2:]...)}, nil
+}
+
+func encodeSignal(from int, data []byte) []byte {
+	return append([]byte{msgSignalIn, byte(from)}, data...)
 }
 
 func encodeWelcome(slot, maxPlayers int, room string) []byte {
@@ -187,7 +218,7 @@ func encodeTraffic(now float64, list []trafficEntry) []byte {
 
 type rosterEntry struct {
 	slot, vessel, seat, preset, wantWarp, phase, vote int
-	commander                                         bool
+	commander, voice                                  bool
 	name                                              string
 }
 
@@ -196,7 +227,10 @@ func encodeRoster(sessionWarp, target int, list []rosterEntry) []byte {
 	for _, e := range list {
 		flags := byte(0)
 		if e.commander {
-			flags = 1
+			flags |= 1
+		}
+		if e.voice {
+			flags |= 2
 		}
 		b = append(b, byte(e.slot), byte(e.vessel), byte(e.seat), flags, byte(e.preset), byte(e.wantWarp), byte(e.phase), byte(e.vote), byte(len(e.name)))
 		b = append(b, e.name...)

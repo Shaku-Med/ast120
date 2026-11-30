@@ -1,3 +1,4 @@
+import { Button, Card, ToggleButton } from '@heroui/react'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { disableMotion, enableMotion, motion, motionSupported, recenterMotion } from '../scene/motion'
 import { getMode, subscribeMode } from '../scene/view'
@@ -36,12 +37,12 @@ export function MotionLook() {
   }
 
   return (
-    <div className="motion" role="group" aria-label="Motion look">
-      <button className={`text${on ? ' on' : ''}`} onClick={toggle} aria-pressed={on}>
+    <Card className="motion glass flex-row items-center gap-1 p-1" role="group" aria-label="Motion look">
+      <ToggleButton size="sm" variant="ghost" isSelected={on} onChange={() => void toggle()}>
         {on ? 'Motion on' : 'Look with phone'}
-      </button>
-      {on && <button className="text" onClick={recenterMotion}>Re-centre</button>}
-      {error && <span className="motion-error">{error}</span>}
-    </div>
+      </ToggleButton>
+      {on && <Button size="sm" variant="ghost" onPress={recenterMotion}>Re-centre</Button>}
+      {error && <span className="px-2 text-xs text-muted">{error}</span>}
+    </Card>
   )
 }

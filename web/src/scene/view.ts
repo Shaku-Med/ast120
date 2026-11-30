@@ -80,6 +80,37 @@ const TRACK_WEST = 2600
 const TRACK_SOUTH = 1100
 const TRACK_HEIGHT = 4
 
+// The chase camera's frame follows local up at a limited rate. At high warp up
+// sweeps round once per orbit, many times a second, and a frame glued to it
+// would whirl the sky round the vessel; held back, it drifts like a free camera.
+const frameUp = new THREE.Vector3()
+const frameEast = new THREE.Vector3()
+const frameNorth = new THREE.Vector3()
+const turnAxis = new THREE.Vector3()
+let frameAt = 0
+
+function followUp(want: THREE.Vector3, warp: number) {
+  const now = performance.now() / 1000
+  const dt = Math.min(Math.max(now - frameAt, 0), 0.1)
+  frameAt = now
+  const angle = frameUp.lengthSq() ? frameUp.angleTo(want) : Infinity
+  const fast = warp > 4
+  if (!fast && angle > 1.2) frameUp.copy(want)
+  else if (angle > 1e-9) {
+    const step = (fast ? 0.25 : 2.5) * dt
+    if (angle <= step) frameUp.copy(want)
+    else {
+      turnAxis.crossVectors(frameUp, want)
+      if (turnAxis.lengthSq() < 1e-18) frameUp.copy(want)
+      else frameUp.applyAxisAngle(turnAxis.normalize(), step).normalize()
+    }
+  }
+  frameEast.crossVectors(Z, frameUp)
+  if (frameEast.lengthSq() < 1e-12) frameEast.set(0, 1, 0)
+  frameEast.normalize()
+  frameNorth.crossVectors(frameUp, frameEast)
+}
+
 const smooth = (t: number) => Math.sin(t * 1.7) * 0.5 + Math.sin(t * 3.1 + 1.3) * 0.3 + Math.sin(t * 7.3 + 0.4) * 0.2
 
 export function updateCamera(t: Float64Array) {
@@ -94,16 +125,18 @@ export function updateCamera(t: Float64Array) {
   north.crossVectors(up, east)
   const stack = t[I.stackLength]
 
+  followUp(up, t[I.warp])
+
   if (view.mode === 'chase') {
     const { az, el } = view.chase
     const b = view.boarding * view.boarding * (3 - 2 * view.boarding)
     const dist = view.chase.dist + (Math.min(view.chase.dist, 22) - view.chase.dist) * b
     target.copy(r).addScaledVector(d, stack * 0.5 + (view.armHeight - stack * 0.5) * b)
-    off.copy(east).multiplyScalar(Math.cos(az)).addScaledVector(north, Math.sin(az))
-    off.multiplyScalar(Math.cos(el)).addScaledVector(up, Math.sin(el)).multiplyScalar(dist)
+    off.copy(frameEast).multiplyScalar(Math.cos(az)).addScaledVector(frameNorth, Math.sin(az))
+    off.multiplyScalar(Math.cos(el)).addScaledVector(frameUp, Math.sin(el)).multiplyScalar(dist)
     cam.copy(target).add(off)
     fwd.copy(off).negate()
-    upHint.copy(up)
+    upHint.copy(frameUp)
   } else if (view.mode === 'track') {
     const R = t[I.bodyRadius]
     const a = t[I.bodyRotation] + t[I.padLon]

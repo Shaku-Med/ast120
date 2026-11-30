@@ -1,8 +1,9 @@
 import type { OrbitalSim } from '../sim/bridge'
 import { SimClient, type Axes } from '../sim/client'
 import { BASE_FIELDS, DEBRIS_FIELDS, I, MAX_DEBRIS, Phase, TELEMETRY_LEN, WARP_LEVELS } from '../sim/layout'
+import { VoiceChat, type VoiceLink } from '../voice/chat'
 import {
-  BOARD_OWN, canVoteFor, Cmd, CREW_SEATS, decode, encodeCommand, encodeHello, encodeInput, ERROR_TEXT, ROOM_SLOT,
+  BOARD_OWN, canVoteFor, Cmd, CREW_SEATS, decode, encodeCommand, encodeHello, encodeInput, encodeSignal, ERROR_TEXT, ROOM_SLOT,
   type RosterEntry, type Traffic,
 } from './protocol'
 
@@ -29,7 +30,7 @@ export interface JoinOptions {
 // the renderer and HUD do not care which one they have: `t` is filled from the
 // server's 20 Hz telemetry and advanced by dead reckoning between snapshots.
 // The local wasm core is still used for presets and the physics checks.
-export class NetClient extends SimClient {
+export class NetClient extends SimClient implements VoiceLink {
   override readonly online = true
   status: NetStatus = 'connecting'
   error: string | null = null
@@ -40,6 +41,7 @@ export class NetClient extends SimClient {
   sessionWarp = 0
   roomTarget = 0 // destination everyone agreed on, 0 until they do
   others: OtherVessel[] = []
+  readonly voice: VoiceChat = new VoiceChat(this)
 
   private ws: WebSocket
   private base = new Float64Array(TELEMETRY_LEN)
@@ -64,6 +66,7 @@ export class NetClient extends SimClient {
       if (e.data instanceof ArrayBuffer) this.receive(e.data)
     }
     this.ws.onclose = () => {
+      this.voice.leave()
       this.status = 'closed'
       this.error ??= 'Disconnected from the server.'
       this.notify()
@@ -79,8 +82,18 @@ export class NetClient extends SimClient {
   }
 
   close() {
+    this.voice.leave()
     this.ws.close(1000)
   }
+
+  sendSignal(to: number, payload: string) {
+    const b = encodeSignal(to, payload)
+    if (b) this.send(b)
+  }
+
+  setVoice(on: boolean) { this.send(encodeCommand(Cmd.Voice, on ? 1 : 0)) }
+
+  voiceChanged() { this.notify() }
 
   private receive(buf: ArrayBuffer) {
     const m = decode(buf)
@@ -128,6 +141,7 @@ export class NetClient extends SimClient {
           this.vessel = me.vessel
         }
         if (me && me.preset < this.presets.length) this.preset = me.preset
+        this.voice.sync()
         break
       }
       case 'events':
@@ -140,6 +154,9 @@ export class NetClient extends SimClient {
       case 'error':
         this.error = ERROR_TEXT[m.code] ?? 'The server closed the connection.'
         break
+      case 'signal':
+        void this.voice.receive(m.from, m.payload)
+        return
     }
     this.notify()
   }
